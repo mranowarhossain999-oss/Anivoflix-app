@@ -4,7 +4,8 @@
   "webDir": "dist-native",
   "backgroundColor": "#0d0e12",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "hostname": "anivoflix.com"
   },
   "android": {
     "allowMixedContent": true,
