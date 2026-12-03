@@ -1,0 +1,13 @@
+/*
+ * Fallbacks for older Android WebView (Chrome older than 111).
+ * Tailwind v4 gradient text ("text-transparent bg-clip-text") becomes
+ * invisible there because the gradient is not understood. Use a plain colour.
+ * Modern WebViews ignore this block.
+ */
+@supports not (background-image: linear-gradient(in oklab, red, red)) {
+  .native-app .bg-clip-text {
+    background-image: none !important;
+    color: #f3e8ff !important;
+    -webkit-text-fill-color: #f3e8ff !important;
+  }
+}
