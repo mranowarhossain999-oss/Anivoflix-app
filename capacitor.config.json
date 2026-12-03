@@ -1,0 +1,13 @@
+{
+  "appId": "com.anivoflix.app",
+  "appName": "AnivoFlix",
+  "webDir": "dist-native",
+  "backgroundColor": "#0d0e12",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0d0e12"
+  }
+}
