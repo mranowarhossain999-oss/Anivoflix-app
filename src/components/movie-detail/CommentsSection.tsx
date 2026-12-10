@@ -27,14 +27,22 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { toast } from "sonner";
-import { ADMIN_EMAIL } from "@/lib/firebase";
+import { ADMIN_EMAIL, isAdminUser } from "@/lib/firebase";
+import {
+  ADMIN_COMMENT_NAME,
+  ADMIN_COMMENT_PHOTO,
+  Avatar,
+  AuthorName,
+  CommentText,
+  safeAuthorName,
+} from "@/components/CommentAuthor";
 import { getCommentsServices, isCommentsConfigured } from "@/lib/commentsFirebase";
 
 const BODY_FONT = { fontFamily: "'Hind Siliguri', 'Noto Sans Bengali', sans-serif" } as const;
 const HEAD_FONT = { fontFamily: "'Baloo Da 2', 'Hind Siliguri', 'Noto Sans Bengali', sans-serif" } as const;
 
 const PAGE_SIZE = 15; // top-level comments loaded per page (keeps reads low)
-const REPLY_LIMIT = 30; // replies loaded per comment
+const REPLY_LIMIT = 30; // replies loaded per page (more with "load more")
 const MAX_LENGTH = 500;
 const COOLDOWN_MS = 10_000;
 
@@ -81,17 +89,6 @@ function toComment(d: QueryDocumentSnapshot<DocumentData>): CommentItem {
     reply_count: typeof x.reply_count === "number" ? x.reply_count : 0,
     reacts: x.reacts && typeof x.reacts === "object" ? (x.reacts as Record<string, string>) : {},
   };
-}
-
-function Avatar({ name, photo }: { name: string; photo: string | null }) {
-  if (photo) {
-    return <img src={photo} alt="" referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full object-cover" />;
-  }
-  return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-purple-600 to-pink-500 text-xs font-bold text-white">
-      {(name || "U").charAt(0).toUpperCase()}
-    </span>
-  );
 }
 
 const REACTIONS = [
@@ -169,6 +166,8 @@ function Composer({
 }) {
   const [text, setText] = useState("");
 
+  const adminUser = isAdminUser(user);
+
   if (!user) {
     return (
       <button
@@ -189,7 +188,10 @@ function Composer({
 
   return (
     <div className="flex items-start gap-2">
-      <Avatar name={user.displayName || "U"} photo={user.photoURL} />
+      <Avatar
+        name={adminUser ? ADMIN_COMMENT_NAME : user.displayName || "U"}
+        photo={adminUser ? ADMIN_COMMENT_PHOTO : user.photoURL}
+      />
       <div className="min-w-0 flex-1">
         <textarea
           value={text}
@@ -239,6 +241,8 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replies, setReplies] = useState<Record<string, ReplyItem[]>>({});
   const [loadingReplies, setLoadingReplies] = useState<string | null>(null);
+  const [replyMore, setReplyMore] = useState<Record<string, boolean>>({});
+  const replyCursor = useRef<Record<string, QueryDocumentSnapshot<DocumentData> | null>>({});
   const lastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const lastPostRef = useRef(0);
 
@@ -310,11 +314,11 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
     return clean.slice(0, MAX_LENGTH);
   };
 
-  const authorFields = (u: User) => ({
-    user_id: u.uid,
-    user_name: (u.displayName || "User").slice(0, 80),
-    user_photo: u.photoURL ?? null,
-  });
+  // The admin account always comments as the official "Anivoflix"; nobody else can use that name.
+  const authorFields = (u: User) =>
+    isAdminUser(u)
+      ? { user_id: u.uid, user_name: ADMIN_COMMENT_NAME, user_photo: ADMIN_COMMENT_PHOTO }
+      : { user_id: u.uid, user_name: safeAuthorName(u.displayName), user_photo: u.photoURL ?? null };
 
   const postComment = async (text: string): Promise<boolean> => {
     const clean = guardPost(text);
@@ -340,24 +344,34 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
     }
   };
 
-  const postReply = async (parentId: string, text: string): Promise<boolean> => {
+  // Replies are saved flat under the top-level comment. A reply to a reply starts
+  // with "@Name " so it is clear who it answers - this works at any depth.
+  const postReply = async (parentId: string, text: string, mentionName?: string): Promise<boolean> => {
     const clean = guardPost(text);
     if (!clean || !services || !user) return false;
+    const finalText = (mentionName ? `@${mentionName} ${clean}` : clean).slice(0, MAX_LENGTH);
     setBusy(true);
     try {
       const author = authorFields(user);
       const batch = writeBatch(services.db);
       const replyRef = doc(collection(services.db, `${commentsPath}/${parentId}/replies`));
-      batch.set(replyRef, { ...author, text: clean, created_at: serverTimestamp() });
+      batch.set(replyRef, { ...author, text: finalText, created_at: serverTimestamp() });
       batch.update(doc(services.db, `${commentsPath}/${parentId}`), { reply_count: increment(1) });
       await batch.commit();
       lastPostRef.current = Date.now();
-      setReplies((prev) => ({
-        ...prev,
-        [parentId]: [...(prev[parentId] ?? []), { id: replyRef.id, ...author, text: clean, created_at: new Date(), reacts: {} }],
-      }));
       setComments((prev) => prev.map((c) => (c.id === parentId ? { ...c, reply_count: c.reply_count + 1 } : c)));
       setReplyTo(null);
+      if (replies[parentId]) {
+        // Thread already open: add the new reply at the end (unless more pages are still unloaded).
+        if (!replyMore[parentId]) {
+          setReplies((prev) => ({
+            ...prev,
+            [parentId]: [...(prev[parentId] ?? []), { id: replyRef.id, ...author, text: finalText, created_at: new Date(), reacts: {} }],
+          }));
+        }
+      } else {
+        void fetchReplies(parentId, false);
+      }
       return true;
     } catch (error) {
       console.error("Failed to post reply:", error);
@@ -368,22 +382,21 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
     }
   };
 
-  const toggleReplies = async (commentId: string) => {
-    if (replies[commentId]) {
-      setReplies((prev) => {
-        const next = { ...prev };
-        delete next[commentId];
-        return next;
-      });
-      return;
-    }
+  const fetchReplies = async (commentId: string, more: boolean) => {
     if (!services) return;
     setLoadingReplies(commentId);
     try {
-      const snap = await getDocs(
-        query(collection(services.db, `${commentsPath}/${commentId}/replies`), orderBy("created_at", "asc"), limit(REPLY_LIMIT)),
-      );
-      setReplies((prev) => ({ ...prev, [commentId]: snap.docs.map((d) => toComment(d)) }));
+      const col = collection(services.db, `${commentsPath}/${commentId}/replies`);
+      const cursor = replyCursor.current[commentId];
+      const q =
+        more && cursor
+          ? query(col, orderBy("created_at", "asc"), startAfter(cursor), limit(REPLY_LIMIT))
+          : query(col, orderBy("created_at", "asc"), limit(REPLY_LIMIT));
+      const snap = await getDocs(q);
+      const items = snap.docs.map((d) => toComment(d));
+      replyCursor.current[commentId] = snap.docs[snap.docs.length - 1] ?? cursor ?? null;
+      setReplies((prev) => ({ ...prev, [commentId]: more ? [...(prev[commentId] ?? []), ...items] : items }));
+      setReplyMore((prev) => ({ ...prev, [commentId]: snap.docs.length === REPLY_LIMIT }));
     } catch (error) {
       console.error("Failed to load replies:", error);
       toast.error("রিপ্লাই লোড করা যায়নি");
@@ -391,6 +404,26 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
       setLoadingReplies(null);
     }
   };
+
+  const toggleReplies = async (commentId: string) => {
+    if (replies[commentId]) {
+      setReplies((prev) => {
+        const next = { ...prev };
+        delete next[commentId];
+        return next;
+      });
+      delete replyCursor.current[commentId];
+      setReplyMore((prev) => ({ ...prev, [commentId]: false }));
+      return;
+    }
+    await fetchReplies(commentId, false);
+  };
+
+  // Names in one thread (used to highlight "@Name" mentions).
+  const threadNames = (commentId: string): string[] =>
+    [comments.find((c) => c.id === commentId)?.user_name, ...(replies[commentId] ?? []).map((r) => r.user_name)].filter(
+      (n): n is string => Boolean(n),
+    );
 
   const removeComment = async (commentId: string) => {
     if (!services || !window.confirm("কমেন্টটি মুছে ফেলবেন?")) return;
@@ -527,7 +560,7 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
                   <Avatar name={c.user_name} photo={c.user_photo} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2">
-                      <span style={BODY_FONT} className="text-[12.5px] font-bold text-white">{c.user_name}</span>
+                      <AuthorName name={c.user_name} photo={c.user_photo} style={BODY_FONT} className="text-[12.5px] font-bold text-white" />
                       <span style={BODY_FONT} className="text-[10.5px] text-white/40">{timeAgo(c.created_at)}</span>
                     </div>
                     <p style={BODY_FONT} className="mt-0.5 whitespace-pre-line break-words text-[13px] leading-[1.55] text-white/80">
@@ -589,30 +622,69 @@ export function CommentsSection({ movieId, onClose }: { movieId: string; onClose
                     {replies[c.id] && replies[c.id].length > 0 && (
                       <div className="mt-3 space-y-3 border-l border-white/10 pl-3">
                         {replies[c.id].map((r) => (
-                          <div key={r.id} className="flex items-start gap-2">
-                            <Avatar name={r.user_name} photo={r.user_photo} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-x-2">
-                                <span style={BODY_FONT} className="text-[12px] font-bold text-white">{r.user_name}</span>
-                                <span style={BODY_FONT} className="text-[10.5px] text-white/40">{timeAgo(r.created_at)}</span>
-                                {canDelete(r.user_id) && (
+                          <div key={r.id}>
+                            <div className="flex items-start gap-2">
+                              <Avatar name={r.user_name} photo={r.user_photo} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-x-2">
+                                  <AuthorName name={r.user_name} photo={r.user_photo} style={BODY_FONT} className="text-[12px] font-bold text-white" />
+                                  <span style={BODY_FONT} className="text-[10.5px] text-white/40">{timeAgo(r.created_at)}</span>
+                                  {canDelete(r.user_id) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeReply(c.id, r.id)}
+                                      aria-label="মুছুন"
+                                      className="text-white/35 hover:text-red-400"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                                <CommentText
+                                  text={r.text}
+                                  names={threadNames(c.id)}
+                                  style={BODY_FONT}
+                                  className="mt-0.5 whitespace-pre-line break-words text-[12.5px] leading-[1.55] text-white/80"
+                                />
+                                <ReactionBar reacts={r.reacts} uid={user?.uid ?? null} onReact={(k) => reactReply(c.id, r, k)} />
+                                <div className="mt-1">
                                   <button
                                     type="button"
-                                    onClick={() => removeReply(c.id, r.id)}
-                                    aria-label="মুছুন"
-                                    className="text-white/35 hover:text-red-400"
+                                    onClick={() => setReplyTo(replyTo === r.id ? null : r.id)}
+                                    style={BODY_FONT}
+                                    className="inline-flex items-center gap-1 text-[11.5px] font-bold text-pink-300 hover:text-pink-200"
                                   >
-                                    <Trash2 className="h-3 w-3" />
+                                    <Reply className="h-3 w-3" /> রিপ্লাই
                                   </button>
-                                )}
+                                </div>
                               </div>
-                              <p style={BODY_FONT} className="mt-0.5 whitespace-pre-line break-words text-[12.5px] leading-[1.55] text-white/80">
-                                {r.text}
-                              </p>
-                              <ReactionBar reacts={r.reacts} uid={user?.uid ?? null} onReact={(k) => reactReply(c.id, r, k)} />
                             </div>
+                            {replyTo === r.id && (
+                              <div className="ml-10 mt-2">
+                                <Composer
+                                  user={user}
+                                  autoFocus
+                                  placeholder={`${r.user_name} কে রিপ্লাই দিন...`}
+                                  busy={busy}
+                                  onSubmit={(t) => postReply(c.id, t, r.user_name)}
+                                  onLogin={handleLogin}
+                                  onCancel={() => setReplyTo(null)}
+                                />
+                              </div>
+                            )}
                           </div>
                         ))}
+                        {replyMore[c.id] && (
+                          <button
+                            type="button"
+                            onClick={() => fetchReplies(c.id, true)}
+                            disabled={loadingReplies === c.id}
+                            style={BODY_FONT}
+                            className="text-[11.5px] font-bold text-pink-300 hover:text-pink-200 disabled:opacity-50"
+                          >
+                            {loadingReplies === c.id ? "লোড হচ্ছে..." : "আরও রিপ্লাই দেখুন"}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

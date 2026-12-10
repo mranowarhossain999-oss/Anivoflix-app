@@ -1,19 +1,24 @@
 import { DescriptionBox } from "./DescriptionBox";
 import { CommentsSection } from "./CommentsSection";
+import { CastTab } from "./CastTab";
+import { DetailsTab } from "./DetailsTab";
+import { fetchCast, matchTmdb, type CastMember } from "@/lib/tmdb";
+import { getCachedMeta, resolveMeta } from "@/lib/tmdbMeta";
+import { useLiveRating } from "@/lib/tmdbRating";
 import { fetchPlayerSandbox } from "@/lib/notices";
 import { useParams, useRouter, useLoaderData } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Star, Play, Download, ArrowLeft, Smartphone, Minimize, Volume2, Clock, Layers, ChevronDown } from "lucide-react";
+import { Star, Play, Download, ArrowLeft, Smartphone, Minimize, Volume2, Clock, Layers, ChevronDown, Globe, Tag } from "lucide-react";
 import { Header } from "@/components/Header";
 import { MovieCard } from "@/components/MovieCard";
-import { fetchMovie, fetchMovies, incrementMovieView, subscribeToMovie } from "@/lib/movies";
+import { fetchMovie, fetchMovies, incrementMovieView, subscribeToMovie, movieCache } from "@/lib/movies";
 import { addToContinueWatching, CONTINUE_WATCHING_DELAY_MS } from "@/lib/continueWatching";
 import type { Movie } from "@/lib/movies";
 import { db } from "@/lib/firebase";
 import { getCommentsServices, isCommentsConfigured } from "@/lib/commentsFirebase";
-import { isNativeApp } from "@/lib/native";
-import { getDirectLinkUrls, runGatedClick, DEFAULT_DIRECT_LINK_PLAYER, DEFAULT_DIRECT_LINK_DOWNLOAD } from "@/lib/adGate";
+import { loadRedirectSettings, installRedirectTouchListener } from "@/lib/redirectGate";
+import { getDirectLinkUrls, runGatedClick, runCountedGatedClick, DEFAULT_DIRECT_LINK_PLAYER, DEFAULT_DIRECT_LINK_DOWNLOAD } from "@/lib/adGate";
 import { 
   collection, 
   getDocs, 
@@ -32,7 +37,57 @@ import { cn } from "@/lib/utils";
 // This page is shared by the legacy /movie/$id route and the single
 // dynamic /$id route used by admin share links.
 
+// Colorful chips for TMDB country + genres. Every genre keeps its own color.
+const CHIP_BASE = "inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] leading-4 font-medium";
+const GENRE_COLORS = [
+  `${CHIP_BASE} border-rose-500/40 bg-rose-950/60 text-rose-200`,
+  `${CHIP_BASE} border-pink-500/40 bg-pink-950/60 text-pink-200`,
+  `${CHIP_BASE} border-amber-500/40 bg-amber-950/60 text-amber-200`,
+  `${CHIP_BASE} border-orange-500/40 bg-orange-950/60 text-orange-200`,
+  `${CHIP_BASE} border-yellow-500/40 bg-yellow-950/60 text-yellow-200`,
+  `${CHIP_BASE} border-lime-500/40 bg-lime-950/60 text-lime-200`,
+  `${CHIP_BASE} border-emerald-500/40 bg-emerald-950/60 text-emerald-200`,
+  `${CHIP_BASE} border-teal-500/40 bg-teal-950/60 text-teal-200`,
+  `${CHIP_BASE} border-blue-500/40 bg-blue-950/60 text-blue-200`,
+  `${CHIP_BASE} border-indigo-500/40 bg-indigo-950/60 text-indigo-200`,
+  `${CHIP_BASE} border-fuchsia-500/40 bg-fuchsia-950/60 text-fuchsia-200`,
+  `${CHIP_BASE} border-red-500/40 bg-red-950/60 text-red-200`,
+];
+const GENRE_INDEX: Record<string, number> = {
+  drama: 0, romance: 1, fantasy: 2, comedy: 4, action: 11, adventure: 6, thriller: 3,
+  mystery: 9, "sci-fi": 8, horror: 11, animation: 5, crime: 3, family: 7, war: 3,
+  history: 2, music: 10, documentary: 7, kids: 5, western: 3, reality: 10,
+};
+const genreChipClass = (g: string) => {
+  const key = g.trim().toLowerCase();
+  let i = GENRE_INDEX[key];
+  if (i === undefined) {
+    let h = 0;
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    i = h % GENRE_COLORS.length;
+  }
+  return GENRE_COLORS[i];
+};
+const COUNTRY_CHIP = `${CHIP_BASE} border-cyan-500/40 bg-cyan-950/60 text-cyan-200`;
+
+const APP_BOOTED_AT = Date.now();
+
 export const movieLoader = async ({ params }: { params: { id: string } }) => {
+  const isBrowser = typeof window !== "undefined";
+  const cached = isBrowser ? movieCache.get(params.id) : undefined;
+  if (cached?.data) {
+    void fetchMovie(params.id).catch(() => null);
+    return { movie: cached.data };
+  }
+  // Right after the page first opens (hydration) the loader must give the same
+  // answer the server gave, otherwise the page flashes back to the loader.
+  // So wait briefly then. On later taps inside the app, never block: the page
+  // opens instantly and shows its loader until the post arrives.
+  const stillBooting = !isBrowser || Date.now() - APP_BOOTED_AT < 5000;
+  if (!stillBooting) {
+    void fetchMovie(params.id).catch(() => null);
+    return { movie: null };
+  }
   try {
     const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200));
     const movie = await Promise.race([fetchMovie(params.id), timeout]);
@@ -188,10 +243,12 @@ export function MoviePage() {
   // When true, the episode buttons are hidden and the comment section is shown.
   const [showComments, setShowComments] = useState(false);
   useEffect(() => { setShowComments(false); }, [actionOverride]);
+  const [showCast, setShowCast] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [serverChoice, setServerChoice] = useState<"main" | null>(initialViewState.serverChoice);
   const [directLinks, setDirectLinks] = useState<{ player: string | null; download: string | null }>({
-    player: isNativeApp ? null : DEFAULT_DIRECT_LINK_PLAYER,
-    download: isNativeApp ? null : DEFAULT_DIRECT_LINK_DOWNLOAD,
+    player: DEFAULT_DIRECT_LINK_PLAYER,
+    download: DEFAULT_DIRECT_LINK_DOWNLOAD,
   });
 
   useEffect(() => {
@@ -200,6 +257,12 @@ export function MoviePage() {
       if (!cancelled) setDirectLinks(urls);
     });
     return () => { cancelled = true; };
+  }, []);
+  // Admin "Redirect" system: a tap anywhere on this page opens the redirect
+  // link (once per interval per visitor), like a popunder.
+  useEffect(() => {
+    loadRedirectSettings();
+    return installRedirectTouchListener();
   }, []);
   const [selectedEpisode, setSelectedEpisode] = useState(initialViewState.selectedEpisode);
 
@@ -228,12 +291,23 @@ export function MoviePage() {
   // fetch + the loading skeleton flash on every movie page open.
   const loaderData = useLoaderData({ strict: false }) as { movie?: any } | undefined;
   const queryClient = useQueryClient();
-  const { data: movie, isLoading } = useQuery({
+  const { data: queryMovie, isPending, isError, refetch } = useQuery({
     queryKey: ["movie", id],
     queryFn: () => fetchMovie(id),
-    initialData: loaderData?.movie ?? undefined,
+    initialData: loaderData?.movie ?? movieCache.get(id)?.data ?? undefined,
     staleTime: 0,
+    // A slow or flaky connection must never end up as "Movie not found":
+    // keep retrying, and never pause just because the browser thinks it is offline.
+    retry: 10,
+    retryDelay: (attempt) => Math.min(600 * 2 ** attempt, 3000),
+    networkMode: "always",
   });
+  // Once a post has been shown, never drop back to the loader: keep the last
+  // good copy until a newer one (or a confirmed deletion) arrives.
+  const lastMovieRef = useRef<any>(null);
+  if (queryMovie) lastMovieRef.current = queryMovie;
+  const movie: any =
+    queryMovie === undefined && lastMovieRef.current?.id === id ? lastMovieRef.current : queryMovie;
 
   // Keep episodes/seasons in sync in real time. Admin deletions therefore
   // disappear from the public page immediately instead of waiting for the
@@ -244,6 +318,14 @@ export function MoviePage() {
       queryClient.setQueryData(["movie", id], liveMovie);
     });
   }, [id, queryClient]);
+
+  // The loader no longer blocks on the network in the browser, so set the tab
+  // title here once the movie arrives.
+  useEffect(() => {
+    if (movie?.title && typeof document !== "undefined") {
+      document.title = `${movie.title}${movie.year ? ` (${movie.year})` : ""} — AnivoFlix`;
+    }
+  }, [movie?.title, movie?.year]);
 
   const { data: progress } = useQuery({
     queryKey: ["progress", id, user?.id],
@@ -273,6 +355,37 @@ export function MoviePage() {
     refetchOnWindowFocus: false,
   });
 
+  // Cast of this drama. Uses the cast saved on the post (admin > TMDB Auto Fill)
+  // and otherwise looks it up on TMDB by title + year. No match = no Cast tab.
+  const { data: cast } = useQuery<CastMember[]>({
+    queryKey: ["movie-cast", id, movie?.title, movie?.year],
+    enabled: Boolean(movie?.title),
+    queryFn: async () => {
+      if (movie?.cast && movie.cast.length) return movie.cast;
+      try {
+        if (movie?.tmdb_id && movie?.tmdb_type) return await fetchCast(movie.tmdb_type, movie.tmdb_id);
+        const match = await matchTmdb(movie.title, movie.year ?? null, movie.type);
+        return match ? await fetchCast(match.mediaType, match.id) : [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 3_600_000,
+    refetchOnWindowFocus: false,
+  });
+  const hasCast = Boolean(cast && cast.length);
+
+  // Country + genres come from TMDB (saved on the post, or looked up live).
+  const { data: tmdbMeta } = useQuery({
+    queryKey: ["movie-tmdb-meta", id, movie?.title, movie?.year],
+    enabled: Boolean(movie?.title),
+    initialData: () => (movie ? getCachedMeta(movie as any) : null) ?? undefined,
+    queryFn: async () => (movie ? await resolveMeta(movie as any) : null),
+    staleTime: 3_600_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const liveRating = useLiveRating(movie as any);
 
   const relatedType = movie?.type || "Movie";
 
@@ -308,6 +421,10 @@ export function MoviePage() {
   // On a Movie post the "episode" buttons are quality options (480p, 720p, 1080p...),
   // so the wording says "Quality" instead of "Episode".
   const isMovieQuality = movie?.type === "Movie";
+  // Posts with episodes use the counted gate: Player = ad on every 3rd click (1st and 2nd free),
+  // Download = ad on the 1st click (then 2 free). Movie posts (including
+  // the Quality buttons of a Movie with seasons) keep the original gate.
+  const useCountedGate = isEpisodeContent && !isMovieQuality;
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
   const [epPage, setEpPage] = useState(0);
 
@@ -469,12 +586,18 @@ export function MoviePage() {
     }
   };
 
-  // Starts one episode for real (this is where the Direct Link ad gate sits).
+  // Starts one episode for real. For posts with episodes the Direct Link ad now
+  // sits on the episode buttons (see handleEpisodeClick), so the big Play
+  // button just starts the video. Movie quality buttons keep their own gate.
   const playEpisodeAt = (originalIndex: number) => {
     const ep = episodeList[originalIndex];
     if (!ep || !extractEmbedSrc(ep.url)) return;
     setSelectedEpisode(originalIndex);
-    runGatedClick(`player-${id}-${ep.id || originalIndex}`, directLinks.player, () => startPlaying(originalIndex));
+    if (useCountedGate) {
+      startPlaying(originalIndex);
+    } else {
+      runGatedClick(`player-${id}-${ep.id || originalIndex}`, directLinks.player, () => startPlaying(originalIndex));
+    }
   };
 
   const handleEpisodeClick = (episodeIndex: number) => {
@@ -492,13 +615,24 @@ export function MoviePage() {
       if (playing && targetIndex === selectedEpisode) return;
       // Every episode opens with the same thumbnail + big Play button. The
       // video only starts when that Play button is tapped.
-      setSelectedEpisode(targetIndex);
-      setPlaying(false);
+      const openEpisode = () => {
+        setSelectedEpisode(targetIndex);
+        setPlaying(false);
+      };
+      if (useCountedGate) {
+        // Direct Link ad on every 3rd episode-button tap (1st and 2nd are free).
+        runCountedGatedClick(`player-${id}`, directLinks.player, openEpisode, 3);
+      } else {
+        openEpisode();
+      }
     } else {
       setSelectedEpisode(targetIndex);
-      runGatedClick(`download-${id}-${buttonKeySuffix}`, directLinks.download, () =>
-        window.open(url, "_blank", "noopener,noreferrer")
-      );
+      const openDownload = () => window.open(url, "_blank", "noopener,noreferrer");
+      if (useCountedGate) {
+        runCountedGatedClick(`download-${id}`, directLinks.download, openDownload, 1);
+      } else {
+        runGatedClick(`download-${id}-${buttonKeySuffix}`, directLinks.download, openDownload);
+      }
     }
   };
 
@@ -530,7 +664,8 @@ export function MoviePage() {
     }
   };
 
-  if (isLoading) {
+  // Still waiting for the data (slow connection): keep showing the loader.
+  if (!movie && isPending) {
     return (
       <div className="min-h-screen bg-[#0a0a0a] text-white">
         <Header />
@@ -552,6 +687,30 @@ export function MoviePage() {
       </div>
     );
   }
+  // Loading failed (network problem): this is NOT "not found" - offer a retry.
+  if (!movie && isError) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] text-white">
+        <Header />
+        <div className="flex flex-col items-center gap-4 p-10 text-center">
+          <p
+            style={{ fontFamily: "'Hind Siliguri', 'Noto Sans Bengali', sans-serif" }}
+            className="text-[15px] font-semibold text-white/80"
+          >
+            লোড করতে সমস্যা হয়েছে, ইন্টারনেট চেক করে আবার চেষ্টা করুন
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="rounded-full bg-red-700 px-6 py-2.5 text-sm font-bold text-white active:scale-95 transition"
+          >
+            আবার চেষ্টা করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+  // Only a successful load that found nothing is a real "not found".
   if (!movie) {
     return (
       <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -563,12 +722,16 @@ export function MoviePage() {
 
   const bg = movie.backdrop_url ?? movie.poster_url ?? "";
   const seasonCount = seasons.length;
-  const chipBase = "inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[12px] font-medium text-white/80";
-  const langChip = "inline-flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-950/60 px-3 py-1 text-[12px] font-medium text-violet-200";
-  const seasonText = String((movie as any).season || "");
-  const ongoingMatch = seasonText.match(/^(.*?)[\s\-\u2013_]*ongoing$/i);
+  const chipBase = "inline-flex max-w-full items-center gap-1 rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] leading-4 font-medium text-white/80";
+  const langChip = "inline-flex max-w-full items-center gap-1 rounded-full border border-violet-500/40 bg-violet-950/60 px-1.5 py-0.5 text-[10px] leading-4 font-medium text-violet-200";
+  const seasonText = String((movie as any).season || "").replace(/[\u200b-\u200f\u2060\ufeff\u00a0]/g, " ").trim();
   const isOngoing = /ongoing/i.test(seasonText);
-  const ongoingLabel = ongoingMatch ? (ongoingMatch[1] ? `${ongoingMatch[1].trim()} · Ongoing` : "Ongoing") : "";
+  // Works for "ONGOING", "ongoing ", "Season 2 - Ongoing", "Ongoing (Ep 5)" ... anything that contains "ongoing".
+  const ongoingPrefix = seasonText
+    .replace(/ongoing/gi, "")
+    .replace(/^[\s\-\u2013_·|:()[\]]+|[\s\-\u2013_·|:()[\]]+$/g, "")
+    .trim();
+  const ongoingLabel = isOngoing ? (ongoingPrefix ? `${ongoingPrefix} · Ongoing` : "Ongoing") : "";
 
   // Play page = red theme, Download page = green theme (episode list + floating button).
   const isDl = episodeAction === "download";
@@ -653,17 +816,17 @@ export function MoviePage() {
         <div className="flex gap-6 border-b border-white/10">
           <button
             type="button"
-            onClick={() => setShowComments(false)}
+            onClick={() => { setShowComments(false); setShowCast(false); setShowDetails(false); }}
             className={cn(
               "pt-3 pb-2.5 text-sm font-semibold border-b-2 transition",
-              !showComments ? "text-red-400 border-red-500" : "text-white/45 border-transparent hover:text-white/70"
+              !showComments && !showCast && !showDetails ? "text-red-400 border-red-500" : "text-white/45 border-transparent hover:text-white/70"
             )}
           >
             Video
           </button>
           <button
             type="button"
-            onClick={() => setShowComments(true)}
+            onClick={() => { setShowComments(true); setShowCast(false); setShowDetails(false); }}
             className={cn(
               "pt-3 pb-2.5 text-sm font-semibold border-b-2 transition",
               showComments ? "text-red-400 border-red-500" : "text-white/45 border-transparent hover:text-white/70"
@@ -671,9 +834,35 @@ export function MoviePage() {
           >
             Comments{commentCount != null && <span className="ml-1.5 text-red-400">{commentCount}</span>}
           </button>
+          {hasCast && (
+            <button
+              type="button"
+              onClick={() => { setShowCast(true); setShowComments(false); setShowDetails(false); }}
+              className={cn(
+                "pt-3 pb-2.5 text-sm font-semibold border-b-2 transition",
+                showCast ? "text-red-400 border-red-500" : "text-white/45 border-transparent hover:text-white/70"
+              )}
+            >
+              Cast
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { setShowDetails(true); setShowCast(false); setShowComments(false); }}
+            className={cn(
+              "pt-3 pb-2.5 text-sm font-semibold border-b-2 transition",
+              showDetails ? "text-red-400 border-red-500" : "text-white/45 border-transparent hover:text-white/70"
+            )}
+          >
+            Details
+          </button>
         </div>
 
-        {showComments ? (
+        {showDetails ? (
+          <DetailsTab movie={movie} tmdbMeta={tmdbMeta} seasonCount={seasonCount} />
+        ) : showCast && hasCast ? (
+          <CastTab currentMovieId={id} cast={cast!} />
+        ) : showComments ? (
           <div className="mt-4">
             <CommentsSection movieId={id} onClose={() => setShowComments(false)} />
           </div>
@@ -682,7 +871,7 @@ export function MoviePage() {
             {/* Details card */}
             <section className="mt-3">
               <div className="flex gap-3">
-                <div className="w-[84px] sm:w-28 shrink-0 aspect-[2/3] rounded-xl overflow-hidden bg-white/5 ring-1 ring-red-500/30">
+                <div className="w-[84px] sm:w-28 shrink-0 aspect-[2/3] self-start rounded-[4px] overflow-hidden bg-white/5 ring-1 ring-red-500/30">
                   {movie.poster_url ? (
                     <img src={movie.poster_url} alt={movie.title} className="w-full h-full object-cover" />
                   ) : (
@@ -690,39 +879,45 @@ export function MoviePage() {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-base sm:text-xl font-bold leading-tight break-words">{movie.title}</h1>
-                  {(movie.rating != null || movie.year) && (
+                  <h1 className="text-[15px] sm:text-xl font-bold leading-tight break-words line-clamp-3">{movie.title}</h1>
+                  {(liveRating != null || movie.year) && (
                     <div className="mt-1.5 flex items-center gap-2 text-[13px]">
-                      {movie.rating != null && (
+                      {liveRating != null && (
                         <span className="inline-flex items-center gap-1 font-bold text-yellow-400">
-                          <Star className="w-3.5 h-3.5 fill-current" /> {movie.rating.toFixed(1)}
+                          <Star className="w-3.5 h-3.5 fill-current" /> {liveRating.toFixed(1)}
                         </span>
                       )}
-                      {movie.rating != null && movie.year && <span className="text-white/30">|</span>}
+                      {liveRating != null && movie.year && <span className="text-white/30">|</span>}
                       {movie.year && <span className="text-white/60">{movie.year}</span>}
                     </div>
                   )}
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     {movie.languages && movie.languages.map((lang: string) => (
                       <span
                         key={lang}
                         className={langChip}
                       >
-                        <Volume2 className="w-3.5 h-3.5" /> {lang}
+                        <Volume2 className="w-2.5 h-2.5" /> {lang}
                       </span>
                     ))}
                     {movie.duration_minutes && (
-                      <span className={chipBase}><Clock className="w-3 h-3" /> {formatRuntime(movie.duration_minutes)}</span>
+                      <span className={chipBase}><Clock className="w-2.5 h-2.5" /> {formatRuntime(movie.duration_minutes)}</span>
                     )}
+                    {tmdbMeta?.countries?.map((c: string) => (
+                      <span key={`country-${c}`} className={COUNTRY_CHIP}><Globe className="w-2.5 h-2.5" /> {c}</span>
+                    ))}
+                    {tmdbMeta?.genres?.slice(0, 3).map((g: string) => (
+                      <span key={`genre-${g}`} className={genreChipClass(g)}><Tag className="w-2.5 h-2.5" /> {g}</span>
+                    ))}
                     {ongoingLabel ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/50 bg-emerald-950/60 px-3 py-1 text-[12px] font-medium text-emerald-300">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/50 bg-emerald-950/60 px-1.5 py-0.5 text-[10px] leading-4 font-medium text-emerald-300">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                         {ongoingLabel}
                       </span>
                     ) : (movie as any).season ? (
-                      <span className={chipBase}><Layers className="w-3 h-3" /> {(movie as any).season}</span>
+                      <span className={chipBase}><Layers className="w-2.5 h-2.5" /> {(movie as any).season}</span>
                     ) : seasonCount > 0 ? (
-                      <span className={chipBase}><Layers className="w-3 h-3" /> {seasonCount} Season(s)</span>
+                      <span className={chipBase}><Layers className="w-2.5 h-2.5" /> {seasonCount} Season(s)</span>
                     ) : null}
                   </div>
                 </div>
@@ -830,7 +1025,7 @@ export function MoviePage() {
       </div>
 
       {/* Floating download button */}
-      {fabMode && !showComments && (() => {
+      {fabMode && !showComments && !showCast && !showDetails && (() => {
         const showsPlayIcon = fabMode === "toggle" && episodeAction === "download";
         const expanded = fabLabelOn && !showsPlayIcon;
         return (
@@ -891,7 +1086,7 @@ function YouMayLike({ movies, title = "Related Posts" }: { movies: Movie[]; titl
           {title}
         </h3>
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-3">
+      <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-[5px] sm:gap-3">
         {movies.map((m) => <MovieCard key={m.id} movie={m} />)}
       </div>
     </section>
