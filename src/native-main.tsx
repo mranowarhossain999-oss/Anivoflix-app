@@ -3,7 +3,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { RouterProvider, createHashHistory, createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.native.gen";
 import { initNativeShell } from "./native-shell";
+import { installAdWindow } from "./native-ads";
 import "./styles.css";
+
+installAdWindow();
 
 const queryClient = new QueryClient({
   defaultOptions: {

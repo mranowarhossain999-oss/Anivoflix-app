@@ -310,7 +310,3 @@ html.light .ring-\[\#0d0e12\] { --tw-ring-color: #ffffff !important; }
 html.light ::-webkit-scrollbar-track { background: #ececf1; }
 
 
-
-/* Safe-area helpers (notch / gesture bar) */
-.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
-.native-app body { padding-top: env(safe-area-inset-top, 0px); }
