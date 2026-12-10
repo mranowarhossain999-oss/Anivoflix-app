@@ -1,4 +1,4 @@
-import { isNativeApp } from "@/lib/native";
+import { tryRedirect } from "./redirectGate";
 
 export const POPUNDER_AD_SNIPPET =
   '<script src="https://pl28801838.profitableratecpmnetwork.com/0b/99/08/0b9908b59a350225fca21e5960cf3409.js"></script>';
@@ -81,7 +81,7 @@ function watchForPopunderFire(onFire: () => void): void {
 }
 
 export async function injectGlobalPopunderAds(): Promise<() => void> {
-  if (typeof document === "undefined" || isNativeApp) return () => {};
+  if (typeof document === "undefined") return () => {};
 
   // Prevent duplicate injection across route changes on the public app.
   if (document.querySelector('[data-anivoflix-popunder-loader="true"]')) {
@@ -152,9 +152,6 @@ export async function injectGlobalPopunderAds(): Promise<() => void> {
  * defaults if an admin record is missing/disabled/empty.
  */
 export async function getDirectLinkUrls(): Promise<{ player: string | null; download: string | null }> {
-  // Native app: no ad redirects (they would navigate the whole app away).
-  if (isNativeApp) return { player: null, download: null };
-
   const result: { player: string | null; download: string | null } = {
     player: DEFAULT_DIRECT_LINK_PLAYER,
     download: DEFAULT_DIRECT_LINK_DOWNLOAD,
@@ -200,6 +197,9 @@ const DIRECT_LINK_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
  * for the ad, click again for the destination" per-button behavior.
  */
 export function runGatedClick(buttonKey: string, directLinkUrl: string | null, action: () => void): void {
+  // Admin "Redirect" system (Telegram / Facebook) takes priority over the ad.
+  if (tryRedirect()) return;
+
   // Ad disabled from the admin panel: just run the real action.
   if (!directLinkUrl || typeof window === "undefined") {
     action();
@@ -225,7 +225,54 @@ export function runGatedClick(buttonKey: string, directLinkUrl: string | null, a
     return;
   }
 
-  window.location.href = directLinkUrl;
+  window.open(directLinkUrl, "_blank");
+}
+
+/**
+ * Counted Direct Link gate, used for posts that have episodes (Series, Anime,
+ * Serial, TV Show, Mini Drama, Web Series...).
+ *
+ * Clicks repeat in a cycle of `cycle` clicks (3 by default). On the click whose
+ * position in the cycle equals `adAtClick` the Direct Link ad opens in the SAME
+ * tab instead of the real action; every other click just runs the real action.
+ *
+ *  - Player page:   adAtClick = 3  -> clicks 1, 2 free, click 3 = ad, then repeat
+ *  - Download page: adAtClick = 1  -> click 1 = ad, clicks 2, 3 free, then repeat
+ *
+ * The count is kept per button key in the visitor's browser, so Play and
+ * Download are counted separately.
+ */
+export function runCountedGatedClick(
+  buttonKey: string,
+  directLinkUrl: string | null,
+  action: () => void,
+  adAtClick = 3,
+  cycle = 3,
+): void {
+  // Admin "Redirect" system (Telegram / Facebook) takes priority over the ad.
+  if (tryRedirect()) return;
+
+  // Ad disabled from the admin panel: just run the real action.
+  if (!directLinkUrl || typeof window === "undefined") {
+    action();
+    return;
+  }
+
+  const storageKey = `anivoflix_adgate_count_${buttonKey}`;
+
+  try {
+    const done = (Number(window.localStorage.getItem(storageKey)) || 0) % cycle;
+    const thisClick = done + 1; // position of this click inside the cycle (1..cycle)
+    window.localStorage.setItem(storageKey, String(thisClick % cycle));
+    if (thisClick === adAtClick) {
+      window.open(directLinkUrl, "_blank");
+      return;
+    }
+  } catch {
+    // If localStorage is unavailable, fail open and just run the action.
+  }
+
+  action();
 }
 
 /**
@@ -233,7 +280,6 @@ export function runGatedClick(buttonKey: string, directLinkUrl: string | null, a
  * exists, is enabled and is not empty. Disabled / missing => null (no ad).
  */
 export async function getAdCode(key: string): Promise<string | null> {
-  if (isNativeApp) return null;
   try {
     const { doc, getDoc } = await import("firebase/firestore");
     const { db } = await import("@/lib/firebase");
@@ -278,7 +324,7 @@ let globalAdsInjected = false;
  * in the admin panel. Only enabled placements are loaded.
  */
 export async function injectGlobalPageAds(): Promise<void> {
-  if (typeof document === "undefined" || globalAdsInjected || isNativeApp) return;
+  if (typeof document === "undefined" || globalAdsInjected) return;
   globalAdsInjected = true;
 
   const [head, postHead, body, socialBar] = await Promise.all([

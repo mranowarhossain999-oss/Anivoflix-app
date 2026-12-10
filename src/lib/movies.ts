@@ -2,6 +2,7 @@ import {
   collection, 
   getDocs, 
   getDoc, 
+  getDocFromServer,
   doc, 
   query, 
   where, 
@@ -46,6 +47,13 @@ export type Movie = {
   updated_at: any;
   season?: string | null;
   view_count: number;
+  // Filled automatically from TMDB (admin > TMDB Auto Fill).
+  tmdb_id?: number | null;
+  tmdb_type?: "movie" | "tv" | null;
+  cast?: { id: number; name: string; character: string; profile_url: string | null }[];
+  // Filled automatically from TMDB (genres + country of origin).
+  tmdb_genres?: string[];
+  tmdb_countries?: string[];
 };
 
 export type MovieServer = {
@@ -117,7 +125,8 @@ const mapMovie = (doc: any): Movie => {
     duration_minutes: data?.duration_minutes || null,
     rating: data?.rating || null,
     is_featured: !!data?.is_featured,
-    quality: data?.quality || "HD",
+    // Old posts saved as "CAM" are now shown as "HDTC".
+    quality: data?.quality === "CAM" ? "HDTC" : data?.quality || "HD",
     languages: Array.isArray(data?.languages) ? data.languages : [],
     type: data?.type || "Movie",
     is_trending: !!data?.is_trending,
@@ -129,6 +138,11 @@ const mapMovie = (doc: any): Movie => {
     updated_at: ensureDate(data?.updated_at),
     season: data?.season || null,
     view_count: typeof data?.view_count === "number" ? data.view_count : 0,
+    tmdb_id: typeof data?.tmdb_id === "number" ? data.tmdb_id : null,
+    tmdb_type: data?.tmdb_type === "movie" || data?.tmdb_type === "tv" ? data.tmdb_type : null,
+    cast: Array.isArray(data?.cast) ? data.cast : [],
+    tmdb_genres: Array.isArray(data?.tmdb_genres) ? data.tmdb_genres : [],
+    tmdb_countries: Array.isArray(data?.tmdb_countries) ? data.tmdb_countries : [],
   } as Movie;
 };
 
@@ -186,10 +200,7 @@ export function subscribeToMovies(
  */
 let searchCatalogCache: { data: Movie[]; timestamp: number } | null = null;
 
-export async function fetchSearchMovies(searchTerm: string): Promise<Movie[]> {
-  const term = searchTerm.trim().toLowerCase();
-  if (!term) return [];
-
+export async function fetchCatalog(): Promise<Movie[]> {
   try {
     const now = Date.now();
     // Reuse the catalog briefly while the user types. This avoids a Firestore
@@ -205,11 +216,18 @@ export async function fetchSearchMovies(searchTerm: string): Promise<Movie[]> {
       };
     }
 
-    return searchCatalogCache.data.filter((m) => m.title.toLowerCase().includes(term));
+    return searchCatalogCache.data;
   } catch (error) {
-    console.error("Error fetching live search results:", error);
+    console.error("Error fetching catalog:", error);
     return [];
   }
+}
+
+export async function fetchSearchMovies(searchTerm: string): Promise<Movie[]> {
+  const term = searchTerm.trim().toLowerCase();
+  if (!term) return [];
+  const catalog = await fetchCatalog();
+  return catalog.filter((m) => m.title.toLowerCase().includes(term));
 }
 
 export async function fetchMovies(opts?: { genre?: string; featured?: boolean; search?: string; type?: ContentType; onlyPublished?: boolean; language?: string; trendingOnly?: boolean; limitCount?: number }) {
@@ -345,6 +363,9 @@ export function subscribeToMovie(id: string, onUpdate: (movie: any) => void): Un
   let first = true;
   return onSnapshot(doc(db, "movies", id), async (movieDoc) => {
     if (!movieDoc.exists()) {
+      // A snapshot served from the local cache can be empty only because the
+      // server has not answered yet (slow connection): that is not a deletion.
+      if (movieDoc.metadata.fromCache) return;
       movieCache.delete(id);
       onUpdate(null);
       return;
@@ -377,20 +398,29 @@ export function subscribeToMovie(id: string, onUpdate: (movie: any) => void): Un
 
 export async function fetchMovie(id: string) {
   const cached = movieCache.get(id);
-  if (cached && Date.now() - cached.timestamp < 300000) return cached.data;
+  const age = cached ? Date.now() - cached.timestamp : Infinity;
+  if (cached && age < 300000) return cached.data;
 
   const pending = movieInflight.get(id);
-  if (pending) return pending;
+  if (pending) return cached ? cached.data : pending;
 
   const request = (async () => {
     try {
       // Main document and all sub-collections are requested at the same
       // time, not one after another.
-      const [movieDoc, extras] = await Promise.all([
+      const [firstDoc, extras] = await Promise.all([
         getDoc(doc(db, "movies", id)),
         loadMovieExtras(id),
       ]);
-      if (!movieDoc.exists()) return null;
+      let movieDoc = firstDoc;
+      if (!movieDoc.exists()) {
+        // An empty answer can just mean "the server has not replied yet"
+        // (slow connection). Only the server may declare a post missing.
+        // getDocFromServer throws while offline, so the page keeps showing
+        // the loader and retrying instead of flashing "Movie not found".
+        movieDoc = await getDocFromServer(doc(db, "movies", id));
+        if (!movieDoc.exists()) return null;
+      }
 
       const result = { ...mapMovie(movieDoc), ...extras };
       movieCache.set(id, { data: result, timestamp: Date.now() });
@@ -404,6 +434,12 @@ export async function fetchMovie(id: string) {
   })();
 
   movieInflight.set(id, request);
+  // Stale-while-revalidate: a copy up to 1 hour old opens instantly while the
+  // fresh one loads in the background (the live listener then updates the page).
+  if (cached && age < 3_600_000) {
+    request.catch(() => null);
+    return cached.data;
+  }
   return request;
 }
 
