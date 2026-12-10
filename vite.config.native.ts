@@ -33,6 +33,9 @@ export default defineConfig({
   build: {
     outDir: "dist-native",
     emptyOutDir: true,
+    // Old Android WebView cannot read oklch()/color-mix(): emit fallback colours.
+    cssMinify: "lightningcss",
+    cssTarget: ["chrome87"],
     rollupOptions: { input: "native.html" },
   },
 });
