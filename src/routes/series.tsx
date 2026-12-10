@@ -39,16 +39,16 @@ function SeriesPage() {
 
       <div className="max-w-7xl mx-auto px-3 sm:px-6 pb-10 mt-6">
         {isLoading ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5 sm:gap-4">
+          <div className="-mx-[7px] sm:mx-0 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-[5px] sm:gap-3">
             {Array.from({ length: 14 }).map((_, i) => (
-              <div key={i} className="aspect-[2/3] rounded-2xl bg-white/5" />
+              <div key={i} className="aspect-[2/3] rounded-[4px] bg-white/5" />
             ))}
           </div>
         ) : series.length === 0 ? (
           <div className="text-center py-20 text-white/40">No series found.</div>
         ) : (
           <>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5 sm:gap-4">
+          <div className="-mx-[7px] sm:mx-0 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-[5px] sm:gap-3">
             {series.slice(0, visibleCount).map((s: any) => (
               <MovieCard key={s.id} movie={s} />
             ))}

@@ -26,14 +26,14 @@ function SerialPage() {
       <div className="max-w-7xl mx-auto py-10 px-4 w-full">
         <h1 className="text-3xl font-bold mb-8">Serial</h1>
         {isLoading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-[5px] sm:gap-3">
             {[...Array(10)].map((_, i) => (
-              <div key={i} className="aspect-[2/3] rounded-2xl bg-white/5" />
+              <div key={i} className="aspect-[2/3] rounded-[4px] bg-white/5" />
             ))}
           </div>
         ) : movies.length > 0 ? (
           <>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-[5px] sm:gap-3">
               {movies.slice(0, visibleCount).map((m: any) => (
                 <MovieCard key={m.id} movie={m} />
               ))}

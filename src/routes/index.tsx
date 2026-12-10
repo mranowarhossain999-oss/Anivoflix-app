@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
-import { MovieCard, MovieRow } from "@/components/MovieCard";
+import { MovieRow } from "@/components/MovieCard";
 import { NoticeBoard } from "@/components/NoticeBoard";
 import { HeroSlider } from "@/components/HeroSlider";
-import { ContinueWatchingRow, TopWatchRow } from "@/components/HomeRows";
+import { ContinueWatchingRow, TopWatchRow, NewReleaseGrid } from "@/components/HomeRows";
+import { LiveTvRow } from "@/components/LiveTvRow";
+import { UpcomingRow } from "@/components/UpcomingRow";
 import { fetchMovies } from "@/lib/movies";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -21,7 +23,7 @@ export const Route = createFileRoute("/")({
       const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 1200));
       const [newest, trending, featured] = await Promise.race([
         Promise.all([
-          fetchMovies({ onlyPublished: true, limitCount: 12 }),
+          fetchMovies({ onlyPublished: true, limitCount: 30 }),
           fetchMovies({ onlyPublished: true, trendingOnly: true, limitCount: 12 }),
           fetchMovies({ onlyPublished: true, featured: true }),
         ]),
@@ -47,11 +49,10 @@ export const Route = createFileRoute("/")({
 
 function Home_() {
   const loaderData = Route.useLoaderData();
-  const [showAllNew, setShowAllNew] = useState(false);
   const { data: newest = [], isLoading: newestLoading } = useQuery({
-    queryKey: ["home", "new-release", showAllNew ? "all" : "initial"],
-    queryFn: () => fetchMovies({ onlyPublished: true, limitCount: showAllNew ? 60 : 12 }),
-    initialData: !showAllNew && loaderData?.newest?.length ? loaderData.newest : undefined,
+    queryKey: ["home", "new-release"],
+    queryFn: () => fetchMovies({ onlyPublished: true, limitCount: 30 }),
+    initialData: loaderData?.newest?.length ? loaderData.newest : undefined,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     gcTime: 600_000,
@@ -77,7 +78,6 @@ function Home_() {
   });
 
   const homeLoading = newestLoading || trendingLoading || featuredLoading;
-  const newVisible = showAllNew ? newest : newest.slice(0, 12);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col pb-20 md:pb-0">
@@ -93,64 +93,20 @@ function Home_() {
         <HeroSlider movies={featured.length > 0 ? featured : newest.slice(0, 5)} intervalMs={2500} />
       )}
 
-      <div className="max-w-7xl mx-auto py-10 space-y-10 w-full flex-1 px-0 sm:px-4">
+      <div className="max-w-7xl mx-auto py-6 space-y-6 w-full flex-1 px-0 sm:px-4">
         <MovieRow title="Trending" movies={trending.slice(0, 12)} isLoading={trendingLoading} />
 
-        <section className="space-y-4">
-          <div className="flex items-center justify-between px-3 sm:px-6">
-            <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-              <span className="w-1 h-5 rounded-full bg-gradient-to-b from-purple-500 to-pink-400" />
-              New Release
-            </h2>
-          </div>
-          {newestLoading ? (
-            <div className="grid grid-cols-3 gap-2 sm:gap-4 px-3 sm:px-6">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <div key={i} className="aspect-[2/3] rounded-2xl bg-white/[0.04] border border-white/5" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2 sm:gap-4 px-3 sm:px-6">
-              {newVisible.map((movie: any) => (
-                <div key={movie.id} className="min-w-0">
-                  <MovieRowCard movie={movie} />
-                </div>
-              ))}
-            </div>
-          )}
-          {!newestLoading && !showAllNew && newest.length >= 12 && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={() => setShowAllNew(true)}
-                className="rounded-full border border-white/10 bg-white/5 px-5 py-2 text-xs font-bold uppercase tracking-widest text-white/70 hover:text-white hover:border-pink-400/50 hover:bg-pink-400/10 transition"
-              >
-                Show More
-              </button>
-            </div>
-          )}
-          {showAllNew && !newestLoading && newest.length > 12 && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={() => setShowAllNew(false)}
-                className="rounded-full border border-white/10 bg-white/5 px-5 py-2 text-xs font-bold uppercase tracking-widest text-white/70 hover:text-white hover:border-pink-400/50 hover:bg-pink-400/10 transition"
-              >
-                Show Less
-              </button>
-            </div>
-          )}
-        </section>
+        <LiveTvRow />
+
+        <NewReleaseGrid title="New Release" movies={newest} isLoading={newestLoading} />
+
+        <UpcomingRow />
 
         <ContinueWatchingRow />
         <TopWatchRow />
       </div>
     </div>
   );
-}
-
-function MovieRowCard({ movie }: { movie: any }) {
-  return <MovieCard movie={movie} />;
 }
 
 const TUTORIAL_POPUP_STORAGE_KEY = "anivoflix_tutorial_popup_last_shown";

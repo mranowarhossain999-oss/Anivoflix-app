@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowUpLeft, Search as SearchIcon, X } from "lucide-react";
+import { ArrowLeft, ArrowUpLeft, Flame, Search as SearchIcon, TrendingUp, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { Header } from "@/components/Header";
 import { MovieCard } from "@/components/MovieCard";
 import { fetchSearchMovies, fetchMovies } from "@/lib/movies";
 import type { Movie } from "@/lib/movies";
+import { fetchTopSearches, recordSearch } from "@/lib/searchStats";
 
 export const Route = createFileRoute("/search")({
   validateSearch: z.object({ q: z.string().optional().default("") }),
@@ -27,18 +28,25 @@ const MAX_SUGGESTIONS = 8;
 const MAX_TRENDING_CHIPS = 10;
 const MAX_TRENDING_POSTS = 12;
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
+function SectionTitle({ icon, children }: { icon?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <h2 className="flex items-center gap-2 text-lg sm:text-2xl font-bold tracking-tight text-white">
+    <h2 className="flex items-center gap-2.5 text-lg sm:text-2xl font-extrabold tracking-tight text-white">
       <span className="w-1 h-5 rounded-full bg-gradient-to-b from-purple-500 to-pink-400" />
       {children}
+      {icon}
     </h2>
   );
 }
 
+const RANK_STYLES = [
+  "bg-gradient-to-br from-amber-300 to-orange-500 text-black",
+  "bg-gradient-to-br from-slate-200 to-slate-400 text-black",
+  "bg-gradient-to-br from-orange-300 to-amber-700 text-black",
+];
+
 /**
  * Shown when the search box is empty:
- * 1) Trending searches (tap a name to search it)
+ * 1) Trending searches = the terms people search most on this site
  * 2) Trending now (poster row of trending posts)
  */
 function TrendingBlock({ onPick }: { onPick: (title: string) => void }) {
@@ -50,60 +58,79 @@ function TrendingBlock({ onPick }: { onPick: (title: string) => void }) {
     refetchOnWindowFocus: false,
   });
 
+  // Most-searched terms recorded from real searches on the site.
+  const { data: topSearches = [], isLoading: loadingSearches } = useQuery({
+    queryKey: ["search", "top"],
+    queryFn: () => fetchTopSearches(MAX_TRENDING_CHIPS),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
   const posts = (trending as Movie[]).slice(0, MAX_TRENDING_POSTS);
 
+  // Real top searches first; trending titles only fill the gaps until enough searches exist.
   const chips = (() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const m of trending as Movie[]) {
-      const t = (m.title ?? "").trim();
-      const key = t.toLowerCase();
-      if (!t || seen.has(key)) continue;
+    const add = (t: string) => {
+      const title = t.trim();
+      const key = title.toLowerCase();
+      if (!title || seen.has(key) || out.length >= MAX_TRENDING_CHIPS) return;
       seen.add(key);
-      out.push(t);
-      if (out.length >= MAX_TRENDING_CHIPS) break;
-    }
+      out.push(title);
+    };
+    topSearches.forEach((s) => add(s.term));
+    if (out.length < 6) (trending as Movie[]).forEach((m) => add(m.title ?? ""));
     return out;
   })();
 
-  if (!isLoading && posts.length === 0) {
+  const chipsLoading = loadingSearches || (isLoading && chips.length === 0);
+
+  if (!isLoading && !loadingSearches && posts.length === 0 && chips.length === 0) {
     return <p className="text-muted-foreground text-center py-16 px-4">Type a title to search the catalog.</p>;
   }
 
   return (
-    <div className="max-w-7xl mx-auto py-6 space-y-8">
-      <section className="space-y-3 px-4 sm:px-6">
-        <SectionTitle>Trending Searches</SectionTitle>
-        <div className="flex flex-wrap gap-2">
-          {isLoading
+    <div className="max-w-7xl mx-auto py-6 space-y-9">
+      <section className="space-y-4 px-4 sm:px-6">
+        <SectionTitle icon={<Flame className="h-5 w-5 text-orange-400" />}>Trending Searches</SectionTitle>
+        <div className="flex flex-wrap gap-2.5">
+          {chipsLoading
             ? Array.from({ length: 6 }).map((_, i) => (
-                <span key={i} className="h-9 w-28 rounded-full bg-white/[0.06] animate-pulse" />
+                <span key={i} className="h-10 w-28 rounded-full bg-white/[0.06] animate-pulse" />
               ))
-            : chips.map((title) => (
+            : chips.map((title, i) => (
                 <button
                   key={title}
                   type="button"
                   onClick={() => onPick(title)}
-                  className="rounded-full bg-white/[0.07] px-3.5 py-2 text-[13px] sm:text-sm font-semibold text-white/85 transition hover:bg-pink-500/20 hover:text-white active:scale-95"
+                  className="group flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] py-1.5 pl-1.5 pr-4 text-[13px] sm:text-sm font-semibold text-white/90 backdrop-blur transition hover:border-pink-400/60 hover:bg-pink-500/15 hover:text-white active:scale-95"
                 >
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${
+                      RANK_STYLES[i] ?? "bg-white/10 text-white/70"
+                    }`}
+                  >
+                    {i + 1}
+                  </span>
                   {title}
                 </button>
               ))}
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-4">
         <div className="px-4 sm:px-6">
-          <SectionTitle>Trending Now</SectionTitle>
+          <SectionTitle icon={<TrendingUp className="h-5 w-5 text-pink-400" />}>Trending Now</SectionTitle>
         </div>
-        <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 pb-2 snap-x">
+        <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 pb-2 snap-x">
           {isLoading
             ? Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="w-[31%] sm:w-[170px] shrink-0">
                   <div className="aspect-[2/3] rounded-xl bg-white/[0.05] animate-pulse" />
                 </div>
               ))
-            : posts.map((m) => {
+            : posts.map((m, i) => {
                 const img = m.poster_url ?? m.backdrop_url ?? "";
                 return (
                   <a
@@ -111,7 +138,7 @@ function TrendingBlock({ onPick }: { onPick: (title: string) => void }) {
                     href={`/movie/${encodeURIComponent(m.id)}`}
                     className="group w-[31%] sm:w-[170px] shrink-0 snap-start"
                   >
-                    <div className="aspect-[2/3] overflow-hidden rounded-xl bg-white/[0.05] border border-white/5">
+                    <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-white/[0.05] border border-white/10 shadow-lg shadow-black/40 transition group-hover:border-pink-400/60">
                       {img && (
                         <img
                           src={img}
@@ -121,6 +148,10 @@ function TrendingBlock({ onPick }: { onPick: (title: string) => void }) {
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
                       )}
+                      <span className="absolute left-0 top-0 rounded-br-xl bg-gradient-to-br from-purple-600 to-pink-500 px-2 py-0.5 text-[11px] font-black text-white">
+                        {i + 1}
+                      </span>
+                      <div className="absolute inset-x-0 bottom-0 h-1/4 bg-gradient-to-t from-black/60 to-transparent" />
                     </div>
                     <p className="mt-2 text-center text-[12px] sm:text-sm font-semibold leading-snug text-white line-clamp-2">
                       {m.title}
@@ -172,6 +203,16 @@ function SearchPage() {
     enabled: !!term && !typing,
   });
 
+  // Count the search once results exist, so "Trending Searches" reflects what people really look for.
+  useEffect(() => {
+    if (!term || typing || isFetching || (movies as any[]).length === 0) return;
+    const low = term.toLowerCase();
+    const list = movies as any[];
+    const exact = list.find((m) => (m.title ?? "").trim().toLowerCase() === low);
+    const partial = list.find((m) => (m.title ?? "").toLowerCase().includes(low));
+    recordSearch((exact ?? partial)?.title ?? term);
+  }, [term, typing, isFetching, movies]);
+
   // Unique titles, best (starts-with) matches first, capped.
   const suggestions = (() => {
     const low = liveTerm.toLowerCase();
@@ -209,7 +250,7 @@ function SearchPage() {
       </div>
 
       {/* Full-width search bar (replaces the logo on mobile) */}
-      <div className="sticky top-0 z-40 bg-background/95 backdrop-blur border-b border-white/10 md:static md:border-0 md:bg-transparent">
+      <div className="sticky top-0 z-40 bg-background/80 backdrop-blur-xl border-b border-white/10 md:static md:border-0 md:bg-transparent">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex items-center gap-2">
           <button
             type="button"
@@ -224,9 +265,9 @@ function SearchPage() {
               e.preventDefault();
               if (text.trim()) runSearch(text);
             }}
-            className="flex-1 flex items-center gap-2 bg-white/5 border border-white/10 rounded-full h-11 px-4 focus-within:border-pink-400 transition"
+            className="flex-1 flex items-center gap-2.5 bg-white/[0.07] border border-white/10 rounded-full h-12 px-4 shadow-inner transition focus-within:border-pink-400 focus-within:bg-white/[0.1] focus-within:shadow-[0_0_0_4px_rgba(236,72,153,0.15),0_8px_30px_-8px_rgba(168,85,247,0.5)]"
           >
-            <SearchIcon className="h-4 w-4 text-white/50 shrink-0" />
+            <SearchIcon className="h-[18px] w-[18px] text-pink-300/80 shrink-0" />
             <input
               ref={inputRef}
               autoFocus
@@ -244,7 +285,7 @@ function SearchPage() {
               autoComplete="off"
               placeholder="Search movies, series, anime…"
               aria-label="Search posts"
-              className="flex-1 min-w-0 bg-transparent outline-none text-sm text-white placeholder:text-white/40 [&::-webkit-search-cancel-button]:hidden"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[15px] text-white placeholder:text-white/40 [&::-webkit-search-cancel-button]:hidden"
             />
             {text && (
               <button
@@ -304,7 +345,7 @@ function SearchPage() {
               <p className="text-sm text-white/50 mb-4">
                 {movies.length} result{movies.length === 1 ? "" : "s"} for <span className="text-gradient-neon font-semibold">"{term}"</span>
               </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-[5px] sm:gap-3">
                 {movies.map((m: any) => <MovieCard key={m.id} movie={m} />)}
               </div>
             </>

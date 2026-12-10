@@ -1,3 +1,4 @@
+import { PushPrompt } from "@/components/PushPrompt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -10,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
+import { isNativeApp } from "@/lib/native";
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { BottomNav } from "@/components/BottomNav";
@@ -19,7 +21,6 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { injectGlobalPopunderAds, injectGlobalPageAds, isPopunderLoaded } from "@/lib/adGate";
 import { AdBanner } from "@/components/AdBanner";
 import { AdBlockNotice } from "@/components/AdBlockNotice";
-import { isNativeApp } from "@/lib/native";
 
 function NotFoundComponent() {
   return (
@@ -105,10 +106,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Baloo+Da+2:wght@500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" },
       ...(isNativeApp ? [] : [{ rel: "stylesheet", href: appCss }]),
       { rel: "icon", href: "/favicon.ico?v=2", type: "image/x-icon" },
-      ...(isNativeApp ? [] : [{ rel: "manifest", href: "/manifest.webmanifest" }]),
+      { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/icons/icon-192.png" },
     ],
-    scripts: isNativeApp ? [] : [
+    scripts: [
       {
         children: `(function(){try{var t=localStorage.getItem('neonflix:theme');var r=document.documentElement;r.classList.remove('light','dark');r.classList.add(t==='light'?'light':'dark');}catch(e){document.documentElement.classList.add('dark');}})();`,
       },
@@ -170,7 +171,7 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const { pathname } = useRouterState({ select: (s) => s.location });
+  const { pathname, href } = useRouterState({ select: (s) => s.location });
   const isAdminPage = pathname.startsWith("/adminpanell") || pathname.startsWith("/admin");
   
   // Post pages (/$id and /movie/$id): the Popunder never loads there (neither
@@ -180,6 +181,10 @@ function RootComponent() {
     select: (s) => s.matches.some((m) => m.routeId === "/$id" || m.routeId === "/movie/$id"),
   });
 
+  // Live TV page: no ads at all (Popunder, banners, Head / Body / Social Bar).
+  const isLiveTvPage = pathname.startsWith("/live-tv");
+  const noPopunder = isPostPage || isLiveTvPage;
+
   // A third-party popunder script can't be unloaded once it has run, so if it
   // was already loaded earlier in this session (e.g. user came from the home
   // page via in-app navigation) we do one full reload of the post page so it
@@ -187,8 +192,11 @@ function RootComponent() {
   useEffect(() => {
     if (typeof window === "undefined" || isAdminPage) return;
 
-    if (isPostPage) {
-      if (isPopunderLoaded()) window.location.reload();
+    if (noPopunder) {
+      // Load the target URL explicitly: reload() could run before the address
+      // bar has changed and would then reopen the previous page.
+      const hasPageAds = isLiveTvPage && document.querySelector("[data-anivoflix-ad]") !== null;
+      if (isPopunderLoaded() || hasPageAds) !isNativeApp && window.location.replace(href);
       return;
     }
 
@@ -197,46 +205,25 @@ function RootComponent() {
       cleanup = fn;
     });
     return () => cleanup?.();
-  }, [isAdminPage, isPostPage]);
+  }, [isAdminPage, noPopunder, isLiveTvPage]);
 
-  // Head / Post Head / Body / Social Bar placements are unchanged.
+  // Head / Post Head / Body / Social Bar placements (not on the Live TV page).
   useEffect(() => {
-    if (typeof window === "undefined" || isAdminPage) return;
+    if (typeof window === "undefined" || isAdminPage || isLiveTvPage) return;
     void injectGlobalPageAds();
-  }, [isAdminPage]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    // Defer notification setup so it never competes with the main content
-    // for bandwidth/CPU on first load — this was a big source of slowness
-    // on slower mobile connections.
-    const run = () => {
-      import("@/lib/firebase").then(({ requestForToken, onMessageListener }) => {
-        requestForToken();
-        onMessageListener().then((payload) => {
-          console.log("Message received: ", payload);
-        });
-      });
-    };
-    const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void) => number);
-    const id = ric ? ric(run) : window.setTimeout(run, 3000);
-    return () => {
-      if (ric && (window as any).cancelIdleCallback) (window as any).cancelIdleCallback(id);
-      else window.clearTimeout(id as number);
-    };
-  }, []);
+  }, [isAdminPage, isLiveTvPage]);
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Native build has no server-rendered <head>, so render it here. */}
       {isNativeApp && <HeadContent />}
       <SplashScreen />
-      {!isAdminPage && <AdBanner adKey="banner_top" />}
+      {!isAdminPage && !isLiveTvPage && <AdBanner adKey="banner_top" />}
       <Outlet />
-      {!isAdminPage && <AdBanner adKey="banner_bottom" />}
+      {!isAdminPage && !isLiveTvPage && <AdBanner adKey="banner_bottom" />}
       {!isAdminPage && <Footer />}
       {!isAdminPage && <BottomNav />}
       <Toaster theme="dark" position="top-center" />
+      {!isAdminPage && !isNativeApp && <PushPrompt />}
       {!isAdminPage && !isNativeApp && <AdBlockNotice />}
     </QueryClientProvider>
   );

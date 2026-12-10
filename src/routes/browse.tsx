@@ -43,7 +43,7 @@ function Browse() {
         </div>
 
         {isLoading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-[5px] sm:gap-3">
             {Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="aspect-[2/3] rounded-lg bg-card/60" />
             ))}
@@ -52,7 +52,7 @@ function Browse() {
           <p className="text-muted-foreground">No movies in this genre yet.</p>
         ) : (
           <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          <div className="-mx-[11px] sm:mx-0 grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-[5px] sm:gap-3">
             {movies.slice(0, visibleCount).map((m: any) => <MovieCard key={m.id} movie={m} />)}
           </div>
           {visibleCount < movies.length && (
