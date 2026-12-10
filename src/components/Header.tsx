@@ -1,6 +1,6 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Search, Menu, Shield, Upload, Home, Film, Tv, Settings, Info, Mail, Sun, Moon, LayoutGrid, Send } from "lucide-react";
+import { Search, Shield, Upload, Home, Film, MonitorPlay, Antenna, Swords, Drama, Smartphone, Clapperboard, Flame, Layers, Settings, Info, Mail, Sun, Moon, Send, Radio } from "lucide-react";
 // Firebase transition in progress
 
 import { onAuthStateChanged } from "firebase/auth";
@@ -8,7 +8,7 @@ import { auth, isAdminUser } from "@/lib/firebase";
 import { useTheme } from "@/lib/theme";
 import { fetchSearchMovies, type Movie } from "@/lib/movies";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import anivoflixLogo from "@/assets/anivoflix-logo.png.asset.json";
 import logoHeader from "@/assets/anivoflix-logo-header.png";
 
@@ -34,6 +34,13 @@ export function Header() {
   const onSearchPage = useRouterState({ select: (s) => s.location.pathname }) === "/search";
   const fileRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLDivElement | null>(null);
+
+  // The bottom bar's "Menu" button asks the header to open the sidebar.
+  useEffect(() => {
+    const open = () => setSideOpen(true);
+    window.addEventListener("anivoflix:open-menu", open);
+    return () => window.removeEventListener("anivoflix:open-menu", open);
+  }, []);
 
   useEffect(() => {
     const term = q.trim();
@@ -110,39 +117,32 @@ export function Header() {
 
   const TELEGRAM_URL = "https://t.me/addlist/U6W7xf_GYgMyMThl";
 
-  const navItems: Array<{ to: "/" | "/movies" | "/series" | "/anime" | "/tv-shows" | "/mini-drama" | "/web-series" | "/serial" | "/adult" | "/library"; label: string; icon: typeof Home; exact?: boolean }> = [
+  const navItems: Array<{ to: "/" | "/movies" | "/series" | "/anime" | "/tv-shows" | "/mini-drama" | "/web-series" | "/serial" | "/adult" | "/live-tv" | "/library"; label: string; icon: typeof Home; exact?: boolean }> = [
     { to: "/", label: "Home", icon: Home, exact: true },
     { to: "/movies", label: "Movies", icon: Film },
-    { to: "/series", label: "Series", icon: Tv },
-    { to: "/anime", label: "Anime", icon: Tv },
-    { to: "/serial", label: "Serial", icon: Tv },
-    { to: "/tv-shows", label: "TV Shows", icon: Tv },
-    { to: "/mini-drama", label: "Mini Drama", icon: Tv },
-    { to: "/web-series", label: "Web Series", icon: Tv },
-    { to: "/adult", label: "18+", icon: Tv },
-    { to: "/library", label: "Library", icon: LayoutGrid },
+    { to: "/series", label: "Series", icon: MonitorPlay },
+    { to: "/anime", label: "Anime", icon: Swords },
+    { to: "/serial", label: "Serial", icon: Drama },
+    { to: "/tv-shows", label: "TV Shows", icon: Antenna },
+    { to: "/mini-drama", label: "Mini Drama", icon: Smartphone },
+    { to: "/web-series", label: "Web Series", icon: Clapperboard },
+    { to: "/adult", label: "18+", icon: Flame },
+    { to: "/live-tv", label: "Live TV", icon: Radio },
+    { to: "/library", label: "Library", icon: Layers },
   ];
 
   return (
-    <header className="sticky top-0 z-50 backdrop-blur-none bg-[#0d0e12]/85 border-b border-white/5">
-      <div className="mx-auto max-w-7xl px-2 sm:px-4 md:px-6 h-16 sm:h-20 md:h-24 lg:h-28 flex items-center gap-1.5 sm:gap-3">
-        {/* Menu (sidebar) — mobile only; desktop shows inline nav */}
+    <header className="sticky top-0 z-50 backdrop-blur-none bg-[#0b0c10] md:bg-[#0d0e12]/85 md:border-b md:border-white/5">
+      <div className="mx-auto max-w-7xl px-2 sm:px-4 md:px-6 h-14 sm:h-20 md:h-24 lg:h-28 flex items-center gap-2 sm:gap-3">
+        {/* Sidebar — opened from the bottom bar "Menu" button on mobile; desktop shows inline nav */}
         <Sheet open={sideOpen} onOpenChange={setSideOpen}>
-          <SheetTrigger asChild>
-            <button
-              aria-label="Open menu"
-              className="md:hidden p-2 rounded-full text-white hover:bg-white/10 transition-colors shrink-0"
-            >
-              <Menu className="h-5 w-5 sm:h-6 sm:w-6" />
-            </button>
-          </SheetTrigger>
-          <SheetContent side="left" className="bg-[#0a0a0a] border-white/10 text-white w-72 p-0">
-            <SheetHeader className="p-4 border-b border-white/10">
+          <SheetContent side="left" className="bg-[#0a0a0a] border-white/10 text-white w-72 p-0 flex flex-col h-dvh gap-0">
+            <SheetHeader className="p-4 border-b border-white/10 shrink-0">
               <SheetTitle className="text-white flex items-center gap-2">
                 <img src={logoHeader} alt="Anivoflix.Com" className="h-8 w-auto object-contain" />
               </SheetTitle>
             </SheetHeader>
-            <nav className="p-3 flex flex-col gap-1">
+            <nav className="p-3 pb-10 flex flex-col gap-1 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {navItems.map((it) => (
                 <Link
                   key={it.to}
@@ -188,7 +188,7 @@ export function Header() {
             alt="Anivoflix.Com"
             width={1170}
             height={156}
-            className="h-7 min-[400px]:h-8 sm:h-9 md:h-9 lg:h-10 xl:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+            className="h-5 min-[400px]:h-6 sm:h-9 md:h-9 lg:h-10 xl:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
           />
         </Link>
 
@@ -211,7 +211,7 @@ export function Header() {
         </nav>
 
         {/* Spacer */}
-        <div className="flex-1 min-w-0" />
+        <div className="hidden md:block flex-1 min-w-0" />
 
         {/* Search — live results while typing */}
         <div ref={searchRef} className="relative">
@@ -285,9 +285,10 @@ export function Header() {
           type="button"
           aria-label="Search"
           onClick={() => navigate({ to: "/search", search: { q: "" } })}
-          className="md:hidden p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 shrink-0"
+          className="md:hidden flex-1 min-w-0 flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#1a1c23] text-white/60 active:bg-[#22252e] transition-colors"
         >
-          <Search className="h-5 w-5" />
+          <Search className="h-4 w-4 shrink-0" />
+          <span className="text-sm whitespace-nowrap">Search ...</span>
         </button>
 
       </div>

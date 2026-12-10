@@ -60,7 +60,7 @@ export function HeroSlider({ movies, intervalMs = 2500 }: { movies: Movie[]; int
 
   return (
     <section
-      className="relative overflow-hidden w-full mt-2 rounded-none bg-black touch-pan-y select-none h-[240px] sm:h-[340px] md:h-[400px] lg:h-[460px]"
+      className="relative overflow-hidden w-full rounded-none bg-black touch-pan-y select-none h-[240px] sm:h-[340px] md:h-[400px] lg:h-[460px]"
       onMouseEnter={() => { pausedRef.current = true; }}
       onMouseLeave={() => { pausedRef.current = false; }}
       onPointerDown={onPointerDown}
@@ -136,7 +136,7 @@ export function HeroSlider({ movies, intervalMs = 2500 }: { movies: Movie[]; int
 
               {/* Right: floating poster */}
               {poster && isNear && (
-                <div className="absolute right-4 sm:right-10 top-1/2 -translate-y-1/2 z-[4] aspect-[2/3] h-[170px] sm:h-[250px] md:h-[300px] lg:h-[340px] overflow-hidden rounded-xl border-2 border-white/25 shadow-2xl shadow-black/60 ring-1 ring-purple-500/30">
+                <div className="absolute right-4 sm:right-10 top-1/2 -translate-y-1/2 z-[4] aspect-[2/3] h-[170px] sm:h-[250px] md:h-[300px] lg:h-[340px] overflow-hidden rounded-[4px] border-2 border-white/25 shadow-2xl shadow-black/60 ring-1 ring-purple-500/30">
                   <img
                     src={poster}
                     alt={m.title}

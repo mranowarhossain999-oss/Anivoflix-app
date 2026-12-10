@@ -28,6 +28,7 @@ import {
 import { toast } from "sonner";
 import { db as mainDb, isAdminUser } from "@/lib/firebase";
 import { getCommentsServices, isCommentsConfigured } from "@/lib/commentsFirebase";
+import { ADMIN_COMMENT_NAME, ADMIN_COMMENT_PHOTO, Avatar, AuthorName, CommentText } from "@/components/CommentAuthor";
 
 const PAGE_SIZE = 20;
 const REPLY_LIMIT = 50;
@@ -78,17 +79,6 @@ function toReply(d: QueryDocumentSnapshot<DocumentData>): ReplyRow {
   };
 }
 
-function Avatar({ name, photo }: { name: string; photo: string | null }) {
-  if (photo) {
-    return <img src={photo} alt="" referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full object-cover" />;
-  }
-  return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-purple-600 to-pink-500 text-xs font-bold text-white">
-      {(name || "U").charAt(0).toUpperCase()}
-    </span>
-  );
-}
-
 function ReactSummary({ reacts }: { reacts: Record<string, string> }) {
   const counts: Record<string, number> = {};
   Object.values(reacts).forEach((v) => {
@@ -107,6 +97,49 @@ function ReactSummary({ reacts }: { reacts: Record<string, string> }) {
   );
 }
 
+function AdminReplyBox({
+  placeholder,
+  text,
+  setText,
+  busy,
+  onCancel,
+  onSend,
+}: {
+  placeholder: string;
+  text: string;
+  setText: (v: string) => void;
+  busy: boolean;
+  onCancel: () => void;
+  onSend: () => void;
+}) {
+  return (
+    <div className="mt-2">
+      <textarea
+        autoFocus
+        value={text}
+        maxLength={500}
+        rows={2}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={placeholder}
+        className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[13px] text-white outline-none placeholder:text-white/35 focus:border-pink-400/50"
+      />
+      <div className="mt-1 flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className="px-2 py-1 text-[12px] font-bold text-white/55 hover:text-white">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onSend}
+          disabled={busy || !text.trim()}
+          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 px-4 py-1.5 text-[12px] font-bold text-white active:scale-95 disabled:opacity-40"
+        >
+          <Send className="h-3.5 w-3.5" /> {busy ? "Sending..." : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AdminComments() {
   const services = getCommentsServices();
 
@@ -121,6 +154,8 @@ export function AdminComments() {
   const [replies, setReplies] = useState<Record<string, ReplyRow[]>>({});
   const [replyBox, setReplyBox] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
+  const [replyMore, setReplyMore] = useState<Record<string, boolean>>({});
+  const replyCursor = useRef<Record<string, QueryDocumentSnapshot<DocumentData> | null>>({});
   const [busy, setBusy] = useState(false);
   const lastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const requestedTitles = useRef<Set<string>>(new Set());
@@ -211,6 +246,26 @@ export function AdminComments() {
     }
   };
 
+  const fetchReplies = async (c: Item, more: boolean) => {
+    if (!services) return;
+    try {
+      const col = collection(services.db, `posts/${c.movieId}/comments/${c.id}/replies`);
+      const cursor = replyCursor.current[c.id];
+      const q =
+        more && cursor
+          ? query(col, orderBy("created_at", "asc"), startAfter(cursor), limit(REPLY_LIMIT))
+          : query(col, orderBy("created_at", "asc"), limit(REPLY_LIMIT));
+      const snap = await getDocs(q);
+      const rows = snap.docs.map(toReply);
+      replyCursor.current[c.id] = snap.docs[snap.docs.length - 1] ?? cursor ?? null;
+      setReplies((prev) => ({ ...prev, [c.id]: more ? [...(prev[c.id] ?? []), ...rows] : rows }));
+      setReplyMore((prev) => ({ ...prev, [c.id]: snap.docs.length === REPLY_LIMIT }));
+    } catch (e) {
+      console.error(e);
+      toast.error("রিপ্লাই লোড করা যায়নি");
+    }
+  };
+
   const toggleReplies = async (c: Item) => {
     if (replies[c.id]) {
       setReplies((prev) => {
@@ -218,42 +273,45 @@ export function AdminComments() {
         delete next[c.id];
         return next;
       });
+      delete replyCursor.current[c.id];
+      setReplyMore((prev) => ({ ...prev, [c.id]: false }));
       return;
     }
-    if (!services) return;
-    try {
-      const snap = await getDocs(
-        query(collection(services.db, `posts/${c.movieId}/comments/${c.id}/replies`), orderBy("created_at", "asc"), limit(REPLY_LIMIT)),
-      );
-      setReplies((prev) => ({ ...prev, [c.id]: snap.docs.map(toReply) }));
-    } catch (e) {
-      console.error(e);
-      toast.error("রিপ্লাই লোড করা যায়নি");
-    }
+    await fetchReplies(c, false);
   };
 
-  const sendReply = async (c: Item) => {
-    const text = replyText.trim();
-    if (!services || !user || !text) return;
+  // Replies always go out as the official "Anivoflix" account. `target` is set
+  // when answering a reply: the text then starts with "@Name ".
+  const sendReply = async (c: Item, target?: ReplyRow) => {
+    const body = replyText.trim();
+    if (!services || !user || !body) return;
+    const text = (target ? `@${target.user_name} ${body}` : body).slice(0, 500);
     setBusy(true);
     try {
       const batch = writeBatch(services.db);
       const ref = doc(collection(services.db, `posts/${c.movieId}/comments/${c.id}/replies`));
       const author = {
         user_id: user.uid,
-        user_name: (user.displayName || "Admin").slice(0, 80),
-        user_photo: user.photoURL ?? null,
+        user_name: ADMIN_COMMENT_NAME,
+        user_photo: ADMIN_COMMENT_PHOTO,
       };
-      batch.set(ref, { ...author, text: text.slice(0, 500), created_at: serverTimestamp() });
+      batch.set(ref, { ...author, text, created_at: serverTimestamp() });
       batch.update(doc(services.db, `posts/${c.movieId}/comments/${c.id}`), { reply_count: increment(1) });
       await batch.commit();
-      setReplies((prev) =>
-        prev[c.id] ? { ...prev, [c.id]: [...prev[c.id], { id: ref.id, ...author, text, created_at: new Date(), reacts: {} }] } : prev,
-      );
       setItems((prev) => prev.map((x) => (x.id === c.id ? { ...x, reply_count: x.reply_count + 1 } : x)));
+      if (replies[c.id]) {
+        if (!replyMore[c.id]) {
+          setReplies((prev) => ({
+            ...prev,
+            [c.id]: [...(prev[c.id] ?? []), { id: ref.id, ...author, text, created_at: new Date(), reacts: {} }],
+          }));
+        }
+      } else {
+        void fetchReplies(c, false);
+      }
       setReplyText("");
       setReplyBox(null);
-      toast.success("রিপ্লাই দেওয়া হয়েছে");
+      toast.success("Anivoflix নামে রিপ্লাই দেওয়া হয়েছে");
     } catch (e) {
       console.error(e);
       toast.error("রিপ্লাই পাঠানো যায়নি");
@@ -322,7 +380,9 @@ export function AdminComments() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-white/50">সব মুভি/সিরিজের কমেন্ট, নতুন আগে।</p>
+        <p className="text-xs text-white/50">
+          সব মুভি/সিরিজের কমেন্ট, নতুন আগে। আপনার রিপ্লাই <b className="text-pink-300">{ADMIN_COMMENT_NAME}</b> নামে যাবে।
+        </p>
         <button
           type="button"
           onClick={() => {
@@ -352,7 +412,7 @@ export function AdminComments() {
                 <Avatar name={c.user_name} photo={c.user_photo} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2">
-                    <span className="text-[13px] font-bold text-white">{c.user_name}</span>
+                    <AuthorName name={c.user_name} photo={c.user_photo} className="text-[13px] font-bold text-white" />
                     <span className="text-[10.5px] text-white/40">{fmt(c.created_at)}</span>
                   </div>
                   <p className="mt-0.5 whitespace-pre-line break-words text-[13px] leading-relaxed text-white/80">{c.text}</p>
@@ -391,57 +451,78 @@ export function AdminComments() {
                   </div>
 
                   {replyBox === c.id && (
-                    <div className="mt-2">
-                      <textarea
-                        autoFocus
-                        value={replyText}
-                        maxLength={500}
-                        rows={2}
-                        onChange={(e) => setReplyText(e.target.value)}
-                        placeholder={`${c.user_name} কে রিপ্লাই দিন...`}
-                        className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[13px] text-white outline-none placeholder:text-white/35 focus:border-pink-400/50"
-                      />
-                      <div className="mt-1 flex justify-end gap-2">
-                        <button type="button" onClick={() => setReplyBox(null)} className="px-2 py-1 text-[12px] font-bold text-white/55 hover:text-white">
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => sendReply(c)}
-                          disabled={busy || !replyText.trim()}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 px-4 py-1.5 text-[12px] font-bold text-white active:scale-95 disabled:opacity-40"
-                        >
-                          <Send className="h-3.5 w-3.5" /> {busy ? "Sending..." : "Send"}
-                        </button>
-                      </div>
-                    </div>
+                    <AdminReplyBox
+                      placeholder={`${c.user_name} কে রিপ্লাই দিন...`}
+                      text={replyText}
+                      setText={setReplyText}
+                      busy={busy}
+                      onCancel={() => setReplyBox(null)}
+                      onSend={() => sendReply(c)}
+                    />
                   )}
 
                   {replies[c.id] && replies[c.id].length > 0 && (
                     <div className="mt-3 space-y-3 border-l border-white/10 pl-3">
                       {replies[c.id].map((r) => (
-                        <div key={r.id} className="flex items-start gap-2">
-                          <Avatar name={r.user_name} photo={r.user_photo} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-x-2">
-                              <span className="text-[12.5px] font-bold text-white">{r.user_name}</span>
-                              <span className="text-[10.5px] text-white/40">{fmt(r.created_at)}</span>
+                        <div key={r.id}>
+                          <div className="flex items-start gap-2">
+                            <Avatar name={r.user_name} photo={r.user_photo} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2">
+                                <AuthorName name={r.user_name} photo={r.user_photo} className="text-[12.5px] font-bold text-white" />
+                                <span className="text-[10.5px] text-white/40">{fmt(r.created_at)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeReply(c, r)}
+                                  aria-label="Delete reply"
+                                  className="ml-auto text-white/40 hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <CommentText
+                                text={r.text}
+                                names={[c.user_name, ...replies[c.id].map((x) => x.user_name)]}
+                                className="mt-0.5 whitespace-pre-line break-words text-[12.5px] leading-relaxed text-white/80"
+                              />
+                              <div className="mt-1">
+                                <ReactSummary reacts={r.reacts} />
+                              </div>
                               <button
                                 type="button"
-                                onClick={() => removeReply(c, r)}
-                                aria-label="Delete reply"
-                                className="ml-auto text-white/40 hover:text-red-400"
+                                onClick={() => {
+                                  setReplyBox(replyBox === r.id ? null : r.id);
+                                  setReplyText("");
+                                }}
+                                className="mt-1 inline-flex items-center gap-1 text-[12px] font-bold text-pink-300 hover:text-pink-200"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                <Reply className="h-3 w-3" /> Reply
                               </button>
                             </div>
-                            <p className="mt-0.5 whitespace-pre-line break-words text-[12.5px] leading-relaxed text-white/80">{r.text}</p>
-                            <div className="mt-1">
-                              <ReactSummary reacts={r.reacts} />
-                            </div>
                           </div>
+                          {replyBox === r.id && (
+                            <div className="ml-10">
+                              <AdminReplyBox
+                                placeholder={`${r.user_name} কে রিপ্লাই দিন...`}
+                                text={replyText}
+                                setText={setReplyText}
+                                busy={busy}
+                                onCancel={() => setReplyBox(null)}
+                                onSend={() => sendReply(c, r)}
+                              />
+                            </div>
+                          )}
                         </div>
                       ))}
+                      {replyMore[c.id] && (
+                        <button
+                          type="button"
+                          onClick={() => fetchReplies(c, true)}
+                          className="text-[12px] font-bold text-pink-300 hover:text-pink-200"
+                        >
+                          Load more replies
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

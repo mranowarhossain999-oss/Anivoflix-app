@@ -1,6 +1,8 @@
 import { Play, Star } from "lucide-react";
 import { memo, useRef } from "react";
+import { Link } from "@tanstack/react-router";
 import type { Movie } from "@/lib/movies";
+import { useLiveRating } from "@/lib/tmdbRating";
 import anivoflixLogo from "@/assets/anivoflix-logo.png.asset.json";
 
 /**
@@ -18,14 +20,19 @@ export const MovieCard = memo(function MovieCard({ movie, preferredLanguage }: {
   const languageLabel = language.toLowerCase() === "english" ? "ENG" : language;
   // Same rule the 18+ page uses: type "18+" OR the title contains "18+".
   const isAdult = movie.type === "18+" || (movie.title || "").toLowerCase().includes("18+");
+  const rating = useLiveRating(movie);
   const season = movie.season || ((movie.type === "Series" || movie.type === "Mini Drama" || movie.type === "Web Series") ? "S01" : "");
 
   return (
-    <a
-      href={`/${encodeURIComponent(movie.id)}`}
+    // Client-side navigation + prefetch on touch/hover: the post data starts
+    // loading before the tap finishes, so the page opens much faster.
+    <Link
+      to="/$id"
+      params={{ id: movie.id }}
+      preload="intent"
       className="group block w-full"
     >
-      <div className="relative aspect-[2/3] rounded-2xl overflow-hidden mb-2 bg-white/[0.04] ring-1 ring-white/10 shadow-[0_4px_14px_rgba(0,0,0,0.28)] group-hover:ring-purple-400/50">
+      <div className="relative aspect-[2/3] rounded-t-[4px] overflow-hidden bg-white/[0.04]">
         {movie.poster_url ? (
           <img
             src={movie.poster_url}
@@ -40,7 +47,7 @@ export const MovieCard = memo(function MovieCard({ movie, preferredLanguage }: {
           </div>
         )}
 
-        <div className="absolute top-1.5 left-1.5 z-10">
+        <div className="absolute top-0 left-0 z-10">
           {isAdult ? (
             <div
               aria-label="18+"
@@ -50,30 +57,30 @@ export const MovieCard = memo(function MovieCard({ movie, preferredLanguage }: {
               18<span className="text-red-500">+</span>
             </div>
           ) : (
-            <div className="bg-black/70 text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-white/15 text-cyan-200 tracking-wider">
+            <div className="bg-emerald-950/90 border-r border-b border-emerald-600/55 text-[9px] sm:text-[10px] font-extrabold px-1.5 py-1 rounded-br-[4px] text-emerald-300 tracking-wider">
               {movie.quality || "HD"}
             </div>
           )}
         </div>
 
         {season && (
-          <div className="absolute bottom-1.5 left-1.5 z-10">
-            <div className="bg-black/70 text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-white/15 text-white/90 tracking-wider">
+          <div className="absolute bottom-1 left-1 z-10">
+            <div className="bg-black/75 text-[9px] font-extrabold px-1.5 py-0.5 rounded-[3px] text-white tracking-wider">
               {season}
             </div>
           </div>
         )}
 
-        <div className="absolute top-1.5 right-1.5 z-10">
-          <div className="bg-black/70 text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-white/15 text-white tracking-wider">
+        <div className="absolute top-0 right-0 z-10">
+          <div className="bg-black/75 text-[9px] sm:text-[10px] font-extrabold px-1.5 py-1 rounded-bl-[4px] text-white tracking-wider">
             {languageLabel}
           </div>
         </div>
 
-        {movie.rating != null && (
-          <div className="absolute bottom-1.5 right-1.5 z-10 flex items-center gap-1 text-[8px] sm:text-[9px] font-bold text-white bg-black/65 backdrop-blur-none px-1.5 py-0.5 rounded-md border border-white/10">
+        {rating != null && (
+          <div className="absolute bottom-1 right-1 z-10 flex items-center gap-1 text-[9px] font-extrabold text-white bg-black/75 px-1.5 py-0.5 rounded-[3px]">
             <Star className="h-2.5 w-2.5 fill-pink-300 text-pink-300" />
-            {movie.rating.toFixed(1)}
+            {rating.toFixed(1)}
           </div>
         )}
 
@@ -84,13 +91,10 @@ export const MovieCard = memo(function MovieCard({ movie, preferredLanguage }: {
         </div>
       </div>
 
-      <div className="px-1">
+      <div className="rounded-b-[4px] bg-[#1b1c22] px-1.5 py-1.5">
         <p className="text-[11px] sm:text-xs font-semibold truncate text-white group-hover:text-pink-200 transition-colors">{movie.title}</p>
-        <p className="text-[9px] sm:text-[10px] text-white/45 truncate mt-0.5">
-          {movie.year || ""}
-        </p>
       </div>
-    </a>
+    </Link>
   );
 });
 
@@ -115,16 +119,16 @@ export const MovieRow = memo(function MovieRow({
   if (isLoading) {
     return (
       <section className="space-y-4">
-        <div className="flex items-center justify-between px-3 sm:px-6">
+        <div className="flex items-center justify-between px-1.5 sm:px-6">
           <div className="h-7 w-48 bg-white/10 rounded-lg" />
         </div>
-        <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar px-3 sm:px-6 pb-2">
+        <div className="flex gap-[5px] sm:gap-3 overflow-x-auto no-scrollbar px-[5px] sm:px-6 pb-2">
           {[1, 2, 3, 4, 5, 6].map((i) => (
             <div
               key={i}
               className="shrink-0 basis-[31%] xs:basis-[28%] sm:basis-[22%] md:basis-[18%] lg:basis-[14.5%]"
             >
-              <div className="aspect-[2/3] rounded-2xl bg-white/[0.04] border border-white/5 relative overflow-hidden">
+              <div className="aspect-[2/3] rounded-[4px] bg-white/[0.04] border border-white/5 relative overflow-hidden">
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent -translate-x-full" />
               </div>
             </div>
@@ -137,13 +141,13 @@ export const MovieRow = memo(function MovieRow({
   if (movies.length === 0) {
     return (
       <section className="space-y-4">
-        <div className="flex items-center justify-between px-3 sm:px-6">
+        <div className="flex items-center justify-between px-1.5 sm:px-6">
           <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
             <span className="w-1.5 h-6 rounded-full bg-white/10" />
             {title}
           </h2>
         </div>
-        <div className="px-3 sm:px-6">
+        <div className="px-1.5 sm:px-6">
           <div className="flex flex-col items-center justify-center py-6 px-4 rounded-2xl border border-white/5 bg-white/[0.02] border-dashed">
             <p className="text-[11px] uppercase tracking-[0.2em] text-white/30 font-bold">No Post — Wait for update</p>
           </div>
@@ -154,7 +158,7 @@ export const MovieRow = memo(function MovieRow({
 
   return (
     <section className="space-y-3 below-fold-section">
-      <div className="flex items-center justify-between px-3 sm:px-6">
+      <div className="flex items-center justify-between px-1.5 sm:px-6">
         <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
           <span className="w-1 h-5 rounded-full bg-gradient-to-b from-purple-500 to-pink-400" />
           {title}
@@ -178,7 +182,7 @@ export const MovieRow = memo(function MovieRow({
       </div>
       <div
         ref={scrollerRef}
-        className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar px-3 sm:px-6 pb-2 scroll-smooth snap-x snap-mandatory"
+        className="flex gap-[5px] sm:gap-3 overflow-x-auto no-scrollbar px-[5px] sm:px-6 pb-2 scroll-smooth snap-x snap-mandatory"
       >
         {movies.map((m) => (
           <div

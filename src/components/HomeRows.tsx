@@ -23,7 +23,7 @@ function RowShell({
     "h-8 w-8 rounded-full border border-white/10 bg-white/5 hover:border-pink-400/60 hover:bg-pink-400/10 text-white/70 hover:text-white transition flex items-center justify-center";
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between px-3 sm:px-6">
+      <div className="flex items-center justify-between px-1.5 sm:px-6">
         <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
           <span className="w-1 h-5 rounded-full bg-gradient-to-b from-purple-500 to-pink-400" />
           {title}
@@ -35,7 +35,7 @@ function RowShell({
       </div>
       <div
         ref={scrollerRef as React.RefObject<HTMLDivElement>}
-        className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar px-3 sm:px-6 pb-2 scroll-smooth snap-x snap-mandatory"
+        className="flex gap-[5px] sm:gap-3 overflow-x-auto no-scrollbar px-[5px] sm:px-6 pb-2 scroll-smooth snap-x snap-mandatory"
       >
         {children}
       </div>
@@ -100,5 +100,74 @@ export const TopWatchRow = memo(function TopWatchRow() {
         </div>
       ))}
     </RowShell>
+  );
+});
+
+const NEW_RELEASE_PAGE_SIZE = 12;
+
+/**
+ * "New Release" as a vertical grid: shows 12 posts first, and every
+ * "See More" click reveals 12 more until all posts are shown.
+ */
+export const NewReleaseGrid = memo(function NewReleaseGrid({
+  title = "New Release",
+  movies,
+  isLoading,
+}: {
+  title?: string;
+  movies: Movie[];
+  isLoading?: boolean;
+}) {
+  const [visibleCount, setVisibleCount] = useState(NEW_RELEASE_PAGE_SIZE);
+
+  const heading = (
+    <div className="flex items-center justify-between px-1.5 sm:px-6">
+      <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+        <span className="w-1 h-5 rounded-full bg-gradient-to-b from-purple-500 to-pink-400" />
+        {title}
+      </h2>
+    </div>
+  );
+  const gridClass =
+    "grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-[5px] sm:gap-3 px-[5px] sm:px-6";
+
+  if (isLoading) {
+    return (
+      <section className="space-y-3">
+        {heading}
+        <div className={gridClass}>
+          {Array.from({ length: NEW_RELEASE_PAGE_SIZE }).map((_, i) => (
+            <div key={i} className="aspect-[2/3] rounded-[4px] bg-white/[0.04] border border-white/5" />
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (movies.length === 0) return null;
+
+  const visible = movies.slice(0, visibleCount);
+  const hasMore = visibleCount < movies.length;
+
+  return (
+    <section className="space-y-3">
+      {heading}
+      <div className={gridClass}>
+        {visible.map((m) => (
+          <MovieCard key={m.id} movie={m} />
+        ))}
+      </div>
+      {hasMore && (
+        <div className="flex justify-center pt-2">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => c + NEW_RELEASE_PAGE_SIZE)}
+            className="px-7 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-600 text-white text-sm font-bold hover:opacity-90 active:scale-95 transition"
+          >
+            See More
+          </button>
+        </div>
+      )}
+    </section>
   );
 });
